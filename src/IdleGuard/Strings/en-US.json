@@ -3,7 +3,7 @@
   "LaunchAtStartup": "Launch at startup",
   "MonitorScreensaver": "Control screensaver",
   "Exit": "Exit",
-  "StartupHelp": "Start in the background when you sign in to Windows, restoring the monitoring preference.",
+  "StartupHelp": "Start in the background when you sign in to Windows and restore the monitoring preference. Setting up administrator startup may ask for UAC confirmation once.",
   "StartupError": "Could not update startup: {0}",
   "TrayError": "Tray unavailable; the window stays open: {0}",
   "CurrentTime": "Current time",

@@ -3,7 +3,7 @@
   "LaunchAtStartup": "开机自启",
   "MonitorScreensaver": "控制屏保",
   "Exit": "退出",
-  "StartupHelp": "登录 Windows 后在后台启动，恢复上次的监控开关。",
+  "StartupHelp": "登录 Windows 后在后台启动并恢复监控状态。启用管理员运行时，首次设置计划任务可能需要确认 UAC。",
   "StartupError": "无法更新开机自启：{0}",
   "TrayError": "托盘不可用，窗口将保持打开：{0}",
   "CurrentTime": "当前时间",

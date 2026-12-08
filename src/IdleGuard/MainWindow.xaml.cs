@@ -37,7 +37,7 @@ public sealed partial class MainWindow : Window
     private AppSettings _settings = new();
     private ScreenSaverConfiguration? _configuration;
     private bool _ready, _requestInFlight, _screenReady, _running;
-    private bool _exiting, _syncStartup, _startupEnabled;
+    private bool _exiting, _syncStartup, _startupEnabled, _updatingStartup;
     private readonly bool _isAdministrator = AdministratorService.IsAdministrator;
     private DateTimeOffset? _observedAt;
     private string _observedSaver = "";
@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
     private int _pendingSystemWrites;
     private bool _exitRequested;
 
-    public MainWindow(InputMonitor input)
+    public MainWindow(InputMonitor input, string? startupError)
     {
         _input = input;
         try { _settings = _store.Load(); }
@@ -98,14 +98,16 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, args) =>
         {
             if (!_exiting && CanHideToTray) { args.Cancel = true; AppWindow.Hide(); }
+            else if (_updatingStartup) args.Cancel = true;
         };
         Closed += (_, _) => { _timer.Stop(); _controllerTimer.Stop(); _copyPathFeedbackTimer.Stop(); _copyPathFeedback.Hide(); _input.Catalog.RulesChanged -= DeviceRulesChanged; _lifetime.Cancel(); _tray?.Dispose(); _icons.Dispose(); };
         _ready = true;
         RefreshStartup();
+        _startupError ??= startupError;
         try
         {
             _tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), _icons.Small, ShowMainWindow,
-                () => SetStartup(!_startupEnabled), ToggleMonitoring, ExitApplication,
+                () => _ = ApplyStartupPreferences(!_startupEnabled, _settings.RunAsAdministrator), ToggleMonitoring, ExitApplication,
                 () => { RefreshStartup(); return _startupEnabled; }, () => _controller.Enabled,
                 ex => { TrayErrorText.Text = _strings.Format("TrayError", ex.Message); ShowMainWindow(); });
         }
@@ -140,7 +142,7 @@ public sealed partial class MainWindow : Window
 
     private async void ExitApplication()
     {
-        if (_exitRequested) return;
+        if (_exitRequested || _updatingStartup) return;
         _exitRequested = true;
         Navigation.IsEnabled = false;
         try { await _systemWrites.DrainAsync(); }
@@ -166,6 +168,7 @@ public sealed partial class MainWindow : Window
 
     private void RefreshStartup()
     {
+        if (_updatingStartup) return;
         try
         {
             _startupEnabled = _startup.IsEnabled();
@@ -174,20 +177,47 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { _startupError = ex.Message; }
     }
 
-    private void SetStartup(bool enabled)
+    private async Task ApplyStartupPreferences(bool enabled, bool administrator)
     {
-        try { _startup.SetEnabled(enabled); RefreshStartup(); }
+        if (_updatingStartup || _exitRequested) return;
+        _updatingStartup = true;
+        UpdateDisplay();
+        var previousAdministrator = _settings.RunAsAdministrator;
+        var previousStartup = _startupEnabled;
+        try
+        {
+            await Task.Run(() => _startup.SetEnabled(enabled, administrator));
+            if (administrator != previousAdministrator)
+            {
+                var updated = _settings with { RunAsAdministrator = administrator };
+                try { _store.Save(updated); }
+                catch (Exception saveError)
+                {
+                    try { await Task.Run(() => _startup.SetEnabled(previousStartup, previousAdministrator)); }
+                    catch (Exception restoreError) { throw new AggregateException(saveError, restoreError); }
+                    throw;
+                }
+                _settings = updated;
+                _preferencesErrorKey = _preferencesErrorDetail = null;
+            }
+            _startupEnabled = enabled;
+            _startupError = null;
+        }
         catch (Exception ex)
         {
             _startupError = ex.Message;
             ShowMainWindow();
         }
-        UpdateDisplay();
+        finally
+        {
+            _updatingStartup = false;
+            UpdateDisplay();
+        }
     }
 
     private void Startup_Toggled(object sender, RoutedEventArgs args)
     {
-        if (_ready && !_syncStartup) SetStartup(StartupToggle.IsOn);
+        if (_ready && !_syncStartup) _ = ApplyStartupPreferences(StartupToggle.IsOn, _settings.RunAsAdministrator);
     }
 
     private void UpdateTitleBar()
@@ -342,14 +372,12 @@ public sealed partial class MainWindow : Window
 
     private void Administrator_Toggled(object sender, RoutedEventArgs args)
     {
-        if (!_ready) return;
-        _settings = _settings with { RunAsAdministrator = AdministratorToggle.IsOn };
-        SavePreferences();
-        UpdateDisplay();
+        if (_ready && !_syncStartup) _ = ApplyStartupPreferences(_startupEnabled, AdministratorToggle.IsOn);
     }
 
     private void RestartAsAdministrator_Click(object sender, RoutedEventArgs args)
     {
+        if (_updatingStartup) return;
         try { AdministratorService.StartElevated(false); ExitApplication(); }
         catch (Exception ex) { AdministratorErrorText.Text = _strings.Format("AdministratorError", ex.Message); UpdateDisplay(); }
     }
@@ -539,9 +567,14 @@ public sealed partial class MainWindow : Window
     {
         // Monitoring keeps running while hidden; only presentation work is skipped.
         if (!force && (!AppWindow.IsVisible || TrayNativeMethods.IsIconic(WinRT.Interop.WindowNative.GetWindowHandle(this)))) return;
-        _syncStartup = true;
-        StartupToggle.IsOn = _startupEnabled;
-        _syncStartup = false;
+        StartupToggle.IsEnabled = AdministratorToggle.IsEnabled = !_updatingStartup;
+        if (!_updatingStartup)
+        {
+            _syncStartup = true;
+            StartupToggle.IsOn = _startupEnabled;
+            AdministratorToggle.IsOn = _settings.RunAsAdministrator;
+            _syncStartup = false;
+        }
         StartupErrorText.Text = _startupError is null ? "" : _strings.Format("StartupError", _startupError);
         var idle = _input.Tracker.Idle.TotalSeconds;
         var timeout = EffectiveTimeout;

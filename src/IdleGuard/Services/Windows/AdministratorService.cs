@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.Principal;
 
 namespace IdleGuard.Services.Windows;
@@ -6,6 +7,7 @@ namespace IdleGuard.Services.Windows;
 public static class AdministratorService
 {
     public static string? LaunchError { get; set; }
+    [SupportedOSPlatform("windows")]
     public static bool IsAdministrator
     {
         get

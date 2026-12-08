@@ -94,7 +94,8 @@ Check(Marshal.SizeOf<InputNativeMethods.RawKeyboard>() == 16, "RAWKEYBOARD nativ
 Check(Marshal.SizeOf<InputNativeMethods.RawHeader>() == (IntPtr.Size == 8 ? 24 : 16), "RAWINPUTHEADER native size");
 Check(Marshal.SizeOf<InputNativeMethods.DeviceRegistration>() == (IntPtr.Size == 8 ? 16 : 12), "RAWINPUTDEVICE native size");
 Check(Marshal.SizeOf<TrayNativeMethods.NotifyIconData>() == (IntPtr.Size == 8 ? 976 : 956), "NOTIFYICONDATA native size");
-Check(StartupService.CommandFor(@"C:\Apps With Spaces\IdleGuard.exe") == "\"C:\\Apps With Spaces\\IdleGuard.exe\" --background", "Startup command quotes executable paths and requests background launch");
+if (OperatingSystem.IsWindows())
+    Check(StartupService.CommandFor(@"C:\Apps With Spaces\IdleGuard.exe") == "\"C:\\Apps With Spaces\\IdleGuard.exe\" --background", "Startup command quotes executable paths and requests background launch");
 var controller = new IdleController();
 var threshold = TimeSpan.FromSeconds(10);
 Check(!controller.Evaluate(threshold, threshold, 0, false, false), "Automatic start is initially disabled");

@@ -33,6 +33,7 @@
     <Compile Include="../../src/IdleGuard/Native/InputNativeMethods.cs" Link="InputNativeMethods.cs" />
     <Compile Include="../../src/IdleGuard/Native/TrayNativeMethods.cs" Link="TrayNativeMethods.cs" />
     <Compile Include="../../src/IdleGuard/Services/Windows/StartupService.cs" Link="StartupService.cs" />
+    <Compile Include="../../src/IdleGuard/Services/Windows/AdministratorService.cs" Link="AdministratorService.cs" />
     <Compile Include="../../src/IdleGuard/Services/Windows/ScreenSaverService.cs" Link="ScreenSaverService.cs" />
     <Compile Include="../../src/IdleGuard/Services/BackgroundSettingsWriter.cs" Link="BackgroundSettingsWriter.cs" />
     <Compile Include="../../src/IdleGuard/Native/NativeMethods.cs" Link="NativeMethods.cs" />
