@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
     private AppSettings _settings = new();
     private ScreenSaverConfiguration? _configuration;
     private bool _ready, _requestInFlight, _screenReady, _running;
-    private bool _exiting, _syncStartup, _startupEnabled, _updatingStartup;
+    private bool _exiting, _syncStartup, _startupEnabled, _updatingStartup, _confirmingAdministrator;
     private readonly bool _isAdministrator = AdministratorService.IsAdministrator;
     private DateTimeOffset? _observedAt;
     private string _observedSaver = "";
@@ -53,7 +53,7 @@ public sealed partial class MainWindow : Window
     private int _pendingSystemWrites;
     private bool _exitRequested;
 
-    public MainWindow(InputMonitor input)
+    public MainWindow(InputMonitor input, bool enableAdministratorOnRestart)
     {
         _input = input;
         try { _settings = _store.Load(); }
@@ -98,7 +98,8 @@ public sealed partial class MainWindow : Window
         _controllerTimer.Tick += (_, _) => _input.PollControllers();
         AppWindow.Closing += (_, args) =>
         {
-            if (!_exiting && CanHideToTray) { args.Cancel = true; AppWindow.Hide(); }
+            if (_confirmingAdministrator) args.Cancel = true;
+            else if (!_exiting && CanHideToTray) { args.Cancel = true; AppWindow.Hide(); }
             else if (_updatingStartup) args.Cancel = true;
         };
         Closed += (_, _) => { _timer.Stop(); _controllerTimer.Stop(); _copyPathFeedbackTimer.Stop(); _copyPathFeedback.Hide(); _input.Catalog.RulesChanged -= DeviceRulesChanged; _lifetime.Cancel(); _tray?.Dispose(); _icons.Dispose(); };
@@ -108,12 +109,13 @@ public sealed partial class MainWindow : Window
             _tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), _icons.Small, ShowMainWindow,
                 () => _ = ApplyStartupPreferences(!_startupEnabled, _settings.RunAsAdministrator), ToggleMonitoring, ExitApplication,
                 () => _startupEnabled, () => !_updatingStartup, () => _controller.Enabled,
+                () => !_confirmingAdministrator && !_exitRequested,
                 ex => { TrayErrorText.Text = _strings.Format("TrayError", ex.Message); ShowMainWindow(); });
         }
         catch (Exception ex) { TrayErrorText.Text = _strings.Format("TrayError", ex.Message); }
         RefreshConfiguration();
         if (_settings.MonitoringEnabled) ToggleMonitoring();
-        _startupInitialization = InitializeStartupAsync();
+        _startupInitialization = InitializeStartupAsync(enableAdministratorOnRestart);
         UpdateDisplay(force: true);
         _timer.Start();
         _controllerTimer.Start();
@@ -142,7 +144,7 @@ public sealed partial class MainWindow : Window
 
     private async void ExitApplication()
     {
-        if (_exitRequested || (_updatingStartup && _startupInitialization.IsCompleted)) return;
+        if (_exitRequested || _confirmingAdministrator || (_updatingStartup && _startupInitialization.IsCompleted)) return;
         _exitRequested = true;
         Navigation.IsEnabled = false;
         try { await _startupInitialization; await _systemWrites.DrainAsync(); }
@@ -166,22 +168,31 @@ public sealed partial class MainWindow : Window
         Navigation.Focus(FocusState.Programmatic);
     }
 
-    private async Task InitializeStartupAsync()
+    private async Task InitializeStartupAsync(bool enableAdministratorOnRestart)
     {
         _updatingStartup = true;
+        _confirmingAdministrator = enableAdministratorOnRestart;
+        if (enableAdministratorOnRestart) Navigation.IsEnabled = false;
         var administrator = _settings.RunAsAdministrator;
-        var migrate = AdministratorService.LaunchError is null;
+        var migrate = AdministratorService.LaunchError is null && !enableAdministratorOnRestart;
         string? migrationError = null;
         try
         {
             _startupEnabled = await Task.Run(() => _startup.CheckStartup(administrator, migrate, out migrationError));
+            if (enableAdministratorOnRestart)
+            {
+                _updatingStartup = false;
+                await ApplyStartupPreferences(_startupEnabled, administrator: true);
+            }
         }
         catch (Exception ex) { _startupError = ex.Message; }
         finally
         {
             _updatingStartup = false;
+            _confirmingAdministrator = false;
             if (!_lifetime.IsCancellationRequested)
             {
+                if (enableAdministratorOnRestart) Navigation.IsEnabled = !_exitRequested;
                 _startupError = migrationError ?? _startupError;
                 if (migrationError is not null && !_exitRequested) ShowMainWindow();
                 UpdateDisplay();
@@ -196,20 +207,22 @@ public sealed partial class MainWindow : Window
         UpdateDisplay();
         var previousAdministrator = _settings.RunAsAdministrator;
         var previousStartup = _startupEnabled;
+        var updateSystemStartup = enabled != previousStartup || (enabled && administrator != previousAdministrator);
         try
         {
-            await Task.Run(() => _startup.SetEnabled(enabled, administrator));
+            if (updateSystemStartup) await Task.Run(() => _startup.SetEnabled(enabled, administrator));
             if (administrator != previousAdministrator)
             {
                 var updated = _settings with { RunAsAdministrator = administrator };
                 try { _store.Save(updated); }
                 catch (Exception saveError)
                 {
-                    try { await Task.Run(() => _startup.SetEnabled(previousStartup, previousAdministrator)); }
+                    try { if (updateSystemStartup) await Task.Run(() => _startup.SetEnabled(previousStartup, previousAdministrator)); }
                     catch (Exception restoreError) { throw new AggregateException(saveError, restoreError); }
                     throw;
                 }
                 _settings = updated;
+                AdministratorErrorText.Text = "";
                 _preferencesErrorKey = _preferencesErrorDetail = null;
             }
             _startupEnabled = enabled;
@@ -384,14 +397,49 @@ public sealed partial class MainWindow : Window
 
     private void Administrator_Toggled(object sender, RoutedEventArgs args)
     {
-        if (_ready && !_syncStartup) _ = ApplyStartupPreferences(_startupEnabled, AdministratorToggle.IsOn);
+        if (!_ready || _syncStartup || _updatingStartup || _confirmingAdministrator || _exitRequested) return;
+        if (AdministratorToggle.IsOn && !_isAdministrator) _ = ConfirmAdministratorRestartAsync(enableAdministrator: true);
+        else _ = ApplyStartupPreferences(_startupEnabled, AdministratorToggle.IsOn);
     }
 
-    private void RestartAsAdministrator_Click(object sender, RoutedEventArgs args)
+    private void RestartAsAdministrator_Click(object sender, RoutedEventArgs args) => _ = ConfirmAdministratorRestartAsync(enableAdministrator: false);
+
+    private async Task ConfirmAdministratorRestartAsync(bool enableAdministrator)
     {
-        if (_updatingStartup) return;
-        try { AdministratorService.StartElevated(false); ExitApplication(); }
-        catch (Exception ex) { AdministratorErrorText.Text = _strings.Format("AdministratorError", ex.Message); UpdateDisplay(); }
+        if (_updatingStartup || _confirmingAdministrator || _exitRequested) return;
+        _confirmingAdministrator = true;
+        Navigation.IsEnabled = false;
+        AdministratorErrorText.Text = "";
+        var restarted = false;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootLayout.XamlRoot,
+                Title = _strings["AdministratorRestartTitle"],
+                Content = new TextBlock { Text = _strings["AdministratorRestartMessage"], TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = _strings["Restart"],
+                CloseButtonText = _strings["Cancel"],
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (!AdministratorService.CanElevateCurrentUser())
+            {
+                AdministratorErrorText.Text = _strings["AdministratorAccountRequired"];
+                return;
+            }
+            await _systemWrites.DrainAsync();
+            AdministratorService.StartElevated(background: false, enableAdministrator: enableAdministrator);
+            restarted = true;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
+        catch (Exception ex) { AdministratorErrorText.Text = _strings.Format("AdministratorError", ex.Message); }
+        finally
+        {
+            _confirmingAdministrator = false;
+            if (restarted) ExitApplication();
+            else { Navigation.IsEnabled = true; UpdateDisplay(); }
+        }
     }
 
     private async void AddDevice_Click(object sender, RoutedEventArgs args)
@@ -578,8 +626,8 @@ public sealed partial class MainWindow : Window
     {
         // Monitoring keeps running while hidden; only presentation work is skipped.
         if (!force && (!AppWindow.IsVisible || TrayNativeMethods.IsIconic(WinRT.Interop.WindowNative.GetWindowHandle(this)))) return;
-        StartupToggle.IsEnabled = AdministratorToggle.IsEnabled = !_updatingStartup;
-        if (!_updatingStartup)
+        StartupToggle.IsEnabled = AdministratorToggle.IsEnabled = !_updatingStartup && !_confirmingAdministrator;
+        if (!_updatingStartup && !_confirmingAdministrator)
         {
             _syncStartup = true;
             StartupToggle.IsOn = _startupEnabled;
@@ -629,7 +677,8 @@ public sealed partial class MainWindow : Window
         DisplayRequestLinkLabel.Text = _strings["DisplayRequestSourceLink"];
         DisplayRequestSuffix.Text = _strings["DisplayRequestSuffix"];
         PreferencesErrorText.Text = _preferencesErrorKey is null ? "" : _strings.Format(_preferencesErrorKey, _preferencesErrorDetail ?? "");
-        AdministratorStatusText.Text = _strings[_isAdministrator ? "AdministratorActive" : "AdministratorInactive"];
+        AdministratorStatusText.Text = _strings[!_isAdministrator ? "AdministratorInactive"
+            : _settings.RunAsAdministrator ? "AdministratorActive" : "AdministratorUntilRestart"];
         AdministratorRestartButton.Visibility = !_isAdministrator && _settings.RunAsAdministrator ? Visibility.Visible : Visibility.Collapsed;
         foreach (var errorText in new[] { StartupErrorText, AdministratorErrorText, TrayErrorText, PreferencesErrorText })
             errorText.Visibility = string.IsNullOrEmpty(errorText.Text) ? Visibility.Collapsed : Visibility.Visible;

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32;
 using System.Runtime.Versioning;
-using System.Security.Principal;
 using System.Text;
 
 namespace IdleGuard.Services.Windows;
@@ -14,14 +13,6 @@ public sealed class StartupService
     private const string ValueName = "IdleGuard";
     public static string CommandFor(string executable) => $"\"{executable}\" --background";
     private static string Executable => Environment.ProcessPath ?? throw new InvalidOperationException("Executable path is unavailable.");
-    private static string UserSid
-    {
-        get
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return identity.User!.Value;
-        }
-    }
 
     public bool CheckStartup(bool administrator, bool migrate, out string? migrationError)
     {
@@ -104,13 +95,13 @@ public sealed class StartupService
     {
         UseShellExecute = true,
         Verb = "runas",
-        Arguments = $"{TaskCommand} {operation} {UserSid}"
+        Arguments = $"{TaskCommand} {operation} {AdministratorService.CurrentUserSid}"
     }) ?? throw new InvalidOperationException("Could not start the Task Scheduler update.");
 
     internal static int RunElevatedTaskUpdate(string[] arguments)
     {
         if (arguments.Length != 4 || arguments[2] is not ("register" or "delete")) return unchecked((int)0x80070057);
-        if (!AdministratorService.IsAdministrator || arguments[3] != UserSid) return unchecked((int)0x80070005);
+        if (!AdministratorService.IsAdministrator || arguments[3] != AdministratorService.CurrentUserSid) return unchecked((int)0x80070005);
         try { RunTaskCommand(arguments[2]); return 0; }
         catch (Exception ex) { return ex.HResult; }
     }
@@ -129,7 +120,7 @@ public sealed class StartupService
         };
         start.Environment["PSModulePath"] = Path.Combine(powershell, "Modules");
         start.Environment["IDLEGUARD_STARTUP_OPERATION"] = operation;
-        start.Environment["IDLEGUARD_STARTUP_SID"] = UserSid;
+        start.Environment["IDLEGUARD_STARTUP_SID"] = AdministratorService.CurrentUserSid;
         start.Environment["IDLEGUARD_STARTUP_EXE"] = Executable;
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not connect to Task Scheduler.");
         var output = process.StandardOutput.ReadToEndAsync();

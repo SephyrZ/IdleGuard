@@ -24,6 +24,14 @@ public partial class App : Application
             return;
         }
         var waitIndex = Array.IndexOf(arguments, "--wait-for-exit");
+        var enableIndex = Array.IndexOf(arguments, AdministratorService.EnableOnRestart);
+        var enableAdministrator = enableIndex >= 0;
+        if (enableAdministrator && (waitIndex < 0 || enableIndex + 1 >= arguments.Length
+            || !AdministratorService.IsAdministrator || arguments[enableIndex + 1] != AdministratorService.CurrentUserSid))
+        {
+            Exit();
+            return;
+        }
         if (waitIndex >= 0 && waitIndex + 1 < arguments.Length && int.TryParse(arguments[waitIndex + 1], out var parentId)
             && parentId != Environment.ProcessId)
         {
@@ -59,7 +67,7 @@ public partial class App : Application
         }
         catch (Exception ex) { AdministratorService.LaunchError = ex.Message; }
         _input = new InputMonitor();
-        var window = new MainWindow(_input);
+        var window = new MainWindow(_input, enableAdministrator && AdministratorService.LaunchError is null);
         _window = window;
         _window.Closed += (_, _) =>
         {
