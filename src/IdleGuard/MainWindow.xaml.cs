@@ -174,15 +174,7 @@ public sealed partial class MainWindow : Window
         string? migrationError = null;
         try
         {
-            _startupEnabled = await Task.Run(() =>
-            {
-                if (migrate)
-                {
-                    try { _startup.MigrateStartup(administrator); }
-                    catch (Exception ex) { migrationError = ex.Message; }
-                }
-                return _startup.IsEnabled();
-            });
+            _startupEnabled = await Task.Run(() => _startup.CheckStartup(administrator, migrate, out migrationError));
         }
         catch (Exception ex) { _startupError = ex.Message; }
         finally

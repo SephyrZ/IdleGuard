@@ -23,13 +23,20 @@ public sealed class StartupService
         }
     }
 
-    public bool IsEnabled() => ReadRunEntry() is not null || RunTaskCommand("status") == "enabled";
-
-    public void MigrateStartup(bool administrator)
+    public bool CheckStartup(bool administrator, bool migrate, out string? migrationError)
     {
-        var existing = ReadRunEntry();
-        if (existing is not null && (administrator || !string.Equals(existing, CommandFor(Executable), StringComparison.OrdinalIgnoreCase)))
-            SetEnabled(true, administrator);
+        migrationError = null;
+        var runEntry = ReadRunEntry();
+        var task = runEntry is null ? RunTaskCommand("status") : null;
+        var needsMigration = runEntry is not null
+            ? administrator || !string.Equals(runEntry, CommandFor(Executable), StringComparison.OrdinalIgnoreCase)
+            : task == "enabled-other-path";
+        if (migrate && needsMigration)
+        {
+            try { SetEnabled(true, administrator); }
+            catch (Exception ex) { migrationError = ex.Message; }
+        }
+        return runEntry is not null || task is "enabled" or "enabled-other-path";
     }
 
     public void SetEnabled(bool enabled, bool administrator)
@@ -171,7 +178,8 @@ public sealed class StartupService
             exit
         }
         if ($operation -eq 'delete') { $folder.DeleteTask($name, 0) }
-        elseif ($task.Enabled) { 'enabled' }
-        else { 'disabled' }
+        elseif (-not $task.Enabled) { 'disabled' }
+        elseif ($task.Definition.Actions.Item(1).Path -eq $env:IDLEGUARD_STARTUP_EXE) { 'enabled' }
+        else { 'enabled-other-path' }
         """;
 }
