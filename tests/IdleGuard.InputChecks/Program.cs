@@ -130,10 +130,13 @@ Check(languages[0].Keys.ToHashSet().SetEquals(languages[1].Keys), "English and C
 var strings = LocalizationService.Current;
 strings.SetLanguage("en-US");
 Check(strings["Settings"] == "Settings" && strings.Format("Counts", 1, 2).Contains("accepted"), "English resources and formatting load");
+var buildVersion = typeof(LocalizationService).Assembly.GetName().Version!.ToString(3);
+Check(strings["Version"] == $"Preview · {buildVersion}", "English About version follows the build");
 var dynamicDevice = new InputDevice { Path = "path", Kind = InputDeviceKind.Mouse, Number = 1, IsConnected = true };
 Check(dynamicDevice.Name.StartsWith("Mouse") && dynamicDevice.Description.Contains("Connected"), "Device labels render in English");
 strings.SetLanguage("zh-CN");
 Check(strings["Settings"] == "设置" && dynamicDevice.Name.StartsWith("鼠标") && dynamicDevice.Description.Contains("已连接"), "Device and interface labels switch to Chinese");
+Check(strings["Version"] == $"预览版 · {buildVersion}", "Chinese About version follows the build");
 Check(strings.Format("ObservedAt", "Mystify.scr", new DateTime(2026, 10, 10, 14, 5, 6)).Contains("2026-10-10 14:05:06"), "Screensaver observation includes a date and seconds");
 
 var preferencesFile = Path.Combine(AppContext.BaseDirectory, $"preferences-check-{Guid.NewGuid():N}.json");

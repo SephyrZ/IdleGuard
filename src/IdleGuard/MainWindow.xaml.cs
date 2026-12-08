@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer _controllerTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly Task _startupInitialization = Task.CompletedTask;
     private readonly Stopwatch _configurationPoll = Stopwatch.StartNew();
     private AppSettings _settings = new();
     private ScreenSaverConfiguration? _configuration;
@@ -52,7 +53,7 @@ public sealed partial class MainWindow : Window
     private int _pendingSystemWrites;
     private bool _exitRequested;
 
-    public MainWindow(InputMonitor input, string? startupError)
+    public MainWindow(InputMonitor input)
     {
         _input = input;
         try { _settings = _store.Load(); }
@@ -102,18 +103,17 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) => { _timer.Stop(); _controllerTimer.Stop(); _copyPathFeedbackTimer.Stop(); _copyPathFeedback.Hide(); _input.Catalog.RulesChanged -= DeviceRulesChanged; _lifetime.Cancel(); _tray?.Dispose(); _icons.Dispose(); };
         _ready = true;
-        RefreshStartup();
-        _startupError ??= startupError;
         try
         {
             _tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), _icons.Small, ShowMainWindow,
                 () => _ = ApplyStartupPreferences(!_startupEnabled, _settings.RunAsAdministrator), ToggleMonitoring, ExitApplication,
-                () => { RefreshStartup(); return _startupEnabled; }, () => _controller.Enabled,
+                () => _startupEnabled, () => !_updatingStartup, () => _controller.Enabled,
                 ex => { TrayErrorText.Text = _strings.Format("TrayError", ex.Message); ShowMainWindow(); });
         }
         catch (Exception ex) { TrayErrorText.Text = _strings.Format("TrayError", ex.Message); }
         RefreshConfiguration();
         if (_settings.MonitoringEnabled) ToggleMonitoring();
+        _startupInitialization = InitializeStartupAsync();
         UpdateDisplay(force: true);
         _timer.Start();
         _controllerTimer.Start();
@@ -142,10 +142,10 @@ public sealed partial class MainWindow : Window
 
     private async void ExitApplication()
     {
-        if (_exitRequested || _updatingStartup) return;
+        if (_exitRequested || (_updatingStartup && _startupInitialization.IsCompleted)) return;
         _exitRequested = true;
         Navigation.IsEnabled = false;
-        try { await _systemWrites.DrainAsync(); }
+        try { await _startupInitialization; await _systemWrites.DrainAsync(); }
         catch { /* Individual write errors are already reported by the editor. */ }
         _exiting = true;
         Close();
@@ -166,15 +166,35 @@ public sealed partial class MainWindow : Window
         Navigation.Focus(FocusState.Programmatic);
     }
 
-    private void RefreshStartup()
+    private async Task InitializeStartupAsync()
     {
-        if (_updatingStartup) return;
+        _updatingStartup = true;
+        var administrator = _settings.RunAsAdministrator;
+        var migrate = AdministratorService.LaunchError is null;
+        string? migrationError = null;
         try
         {
-            _startupEnabled = _startup.IsEnabled();
-            _startupError = null;
+            _startupEnabled = await Task.Run(() =>
+            {
+                if (migrate)
+                {
+                    try { _startup.MigrateStartup(administrator); }
+                    catch (Exception ex) { migrationError = ex.Message; }
+                }
+                return _startup.IsEnabled();
+            });
         }
         catch (Exception ex) { _startupError = ex.Message; }
+        finally
+        {
+            _updatingStartup = false;
+            if (!_lifetime.IsCancellationRequested)
+            {
+                _startupError = migrationError ?? _startupError;
+                if (migrationError is not null && !_exitRequested) ShowMainWindow();
+                UpdateDisplay();
+            }
+        }
     }
 
     private async Task ApplyStartupPreferences(bool enabled, bool administrator)
@@ -440,7 +460,6 @@ public sealed partial class MainWindow : Window
     {
         if (_pendingSystemWrites > 0) return;
         _configurationPoll.Restart();
-        RefreshStartup();
         try
         {
             var previousTimeout = _configuration?.TimeoutSeconds;

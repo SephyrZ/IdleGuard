@@ -11,9 +11,17 @@ public sealed partial class LocalizationService : INotifyPropertyChanged
 {
     public static LocalizationService Current { get; } = new();
     private readonly Dictionary<string, Dictionary<string, string>> _languages = new();
+    private static readonly string ProductVersion = typeof(LocalizationService).Assembly.GetName().Version!.ToString(3);
     public string Language { get; private set; } = "zh-CN";
     public CultureInfo Culture => CultureInfo.GetCultureInfo(Language);
-    public string this[string key] => _languages[Language].GetValueOrDefault(key) ?? key;
+    public string this[string key]
+    {
+        get
+        {
+            var value = _languages[Language].GetValueOrDefault(key) ?? key;
+            return key == "Version" ? string.Format(Culture, value, ProductVersion) : value;
+        }
+    }
 
     private LocalizationService()
     {

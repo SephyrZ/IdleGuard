@@ -44,10 +44,9 @@ public partial class App : Application
             Exit();
             return;
         }
-        var runAsAdministrator = false;
         try
         {
-            runAsAdministrator = new SettingsStore().Load().RunAsAdministrator;
+            var runAsAdministrator = new SettingsStore().Load().RunAsAdministrator;
             if (runAsAdministrator && !AdministratorService.IsAdministrator)
             {
                 AdministratorService.StartElevated(arguments.Contains("--background", StringComparer.OrdinalIgnoreCase));
@@ -59,14 +58,8 @@ public partial class App : Application
             }
         }
         catch (Exception ex) { AdministratorService.LaunchError = ex.Message; }
-        string? startupError = null;
-        if (AdministratorService.LaunchError is null)
-        {
-            try { await Task.Run(() => new StartupService().MigrateStartup(runAsAdministrator)); }
-            catch (Exception ex) { startupError = ex.Message; }
-        }
         _input = new InputMonitor();
-        var window = new MainWindow(_input, startupError);
+        var window = new MainWindow(_input);
         _window = window;
         _window.Closed += (_, _) =>
         {
@@ -75,7 +68,7 @@ public partial class App : Application
             _instance.Dispose();
             Exit();
         };
-        if (!arguments.Contains("--background", StringComparer.OrdinalIgnoreCase) || !window.CanHideToTray || AdministratorService.LaunchError is not null || startupError is not null)
+        if (!arguments.Contains("--background", StringComparer.OrdinalIgnoreCase) || !window.CanHideToTray || AdministratorService.LaunchError is not null)
             window.ShowMainWindow();
     }
 }

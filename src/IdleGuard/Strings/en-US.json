@@ -113,7 +113,7 @@
   "LoadFailed": "Could not load preferences. Defaults are in use: {0}",
   "AboutTitle": "About IdleGuard",
   "AboutDescription": "A small Windows utility that starts your screensaver using idle time from the devices you choose.",
-  "Version": "Prototype · 0.1.0",
+  "Version": "Preview · {0}",
   "AboutScope": "Keyboard, mouse, controller and selected HID filtering, an independent idle timer, screensaver start, tray operation and sign-in startup.",
   "MonitoringOffHelp": "Input activity remains visible while automatic screensaver start is paused.",
   "Waiting": "—",

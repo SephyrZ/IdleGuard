@@ -113,7 +113,7 @@
   "LoadFailed": "读取设置失败，已使用默认值：{0}",
   "AboutTitle": "关于 IdleGuard",
   "AboutDescription": "根据你选择的设备维护独立空闲计时，并在适当的时候启动 Windows 屏保。",
-  "Version": "原型版 · 0.1.0",
+  "Version": "预览版 · {0}",
   "AboutScope": "支持键鼠、手柄及选中 HID 的筛选、独立计时、屏保启动、托盘后台运行和登录自启。",
   "MonitoringOffHelp": "暂停自动启动屏保时，仍可查看输入活动和空闲计时。",
   "Waiting": "—",
